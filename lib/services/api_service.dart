@@ -53,6 +53,26 @@ class Device {
   const Device(this.id, this.name, this.platform, this.current);
 }
 
+/// The current user.
+class Me {
+  final String id;
+  final String username;
+
+  /// Unused recovery codes, or null when the server does not know them.
+  final int? recoveryCodesLeft;
+
+  const Me(this.id, this.username, this.recoveryCodesLeft);
+}
+
+/// What logging in has to say about recovery codes.
+class EnterResult {
+  /// Only after registration: the codes, which the server never shows again.
+  final List<String>? recoveryCodes;
+  final int? recoveryCodesLeft;
+
+  const EnterResult(this.recoveryCodes, this.recoveryCodesLeft);
+}
+
 class TrackPage {
   final List<Track> items;
   final String? nextCursor;
@@ -121,6 +141,8 @@ class ApiService {
     'upload_overflow': 'Файл изменился во время загрузки',
     'invalid_filename': 'Имя файла: до 500 символов',
     'device_not_found': 'Устройство уже вышло',
+    'invalid_recovery': 'Неверное имя или код восстановления',
+    'wrong_password': 'Неверный пароль',
   };
 
   final SessionStore _store;
@@ -209,37 +231,57 @@ class ApiService {
 
   // ---- Accounts ----
 
-  Future<void> login(String server, String username, String password) =>
-      _enter('/api/auth/login', server, username, password);
+  Future<EnterResult> login(String server, String username, String password) =>
+      _enter('/api/auth/login', server, {
+        'username': username.trim(),
+        'password': password,
+      });
 
-  Future<void> register(String server, String username, String password) =>
-      _enter('/api/auth/register', server, username, password);
-
-  Future<void> _enter(
-    String path,
+  /// The recovery codes of a new account come only in this answer.
+  Future<EnterResult> register(
     String server,
     String username,
     String password,
+  ) => _enter('/api/auth/register', server, {
+    'username': username.trim(),
+    'password': password,
+  });
+
+  /// Sets a new password with a recovery code. All other sessions of the account end.
+  Future<EnterResult> recover(
+    String server,
+    String username,
+    String code,
+    String newPassword,
+  ) => _enter('/api/auth/recover', server, {
+    'username': username.trim(),
+    'recovery_code': code.trim(),
+    'new_password': newPassword,
+  });
+
+  Future<EnterResult> _enter(
+    String path,
+    String server,
+    Map<String, String> body,
   ) async {
     _setServer(server);
     if (_serverUrl.isEmpty) {
       throw const ApiException(null, 'no_server', 'Укажите адрес сервера');
     }
     final data = await _call(
-      () => _authDio.post(
-        path,
-        data: {
-          'username': username.trim(),
-          'password': password,
-          'device': _deviceInfo(),
-        },
-      ),
+      () => _authDio.post(path, data: {...body, 'device': _deviceInfo()}),
     );
-    await _keepTokens(data as Map<String, dynamic>);
-    final me = await _call(() => _dio.get('/api/me'));
-    _userId = me['id'] as String;
+    final session = data as Map<String, dynamic>;
+    await _keepTokens(session);
+    final me = await getMe();
+    _userId = me.id;
     await _store.write(_keyUser, _userId!);
     await _store.write(_keyServer, _serverUrl);
+    final codes = session['recovery_codes'];
+    return EnterResult(
+      codes is List ? codes.cast<String>() : null,
+      me.recoveryCodesLeft,
+    );
   }
 
   Map<String, String> _deviceInfo() {
@@ -328,10 +370,22 @@ class ApiService {
     }
   }
 
-  /// Returns the name of the user.
-  Future<String> getMe() async {
+  Future<Me> getMe() async {
     final me = await _call(() => _dio.get('/api/me'));
-    return me['username'] as String;
+    final left = me['recovery_codes_left'];
+    return Me(
+      me['id'] as String,
+      me['username'] as String,
+      left is num ? left.toInt() : null,
+    );
+  }
+
+  /// A new set of recovery codes, shown once. The old ones stop working.
+  Future<List<String>> regenerateRecoveryCodes(String password) async {
+    final data = await _call(
+      () => _dio.post('/api/me/recovery-codes', data: {'password': password}),
+    );
+    return (data['recovery_codes'] as List).cast<String>();
   }
 
   Future<Quota> getQuota() async {

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/music_provider.dart';
 
+enum _Mode { login, register, recover }
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -13,7 +15,15 @@ class _LoginScreenState extends State<LoginScreen> {
   final _server = TextEditingController();
   final _username = TextEditingController();
   final _password = TextEditingController();
-  bool _registering = false;
+  final _code = TextEditingController();
+  _Mode _mode = _Mode.login;
+
+  void _switchTo(_Mode mode) {
+    setState(() {
+      _mode = mode;
+      _password.clear();
+    });
+  }
 
   @override
   void initState() {
@@ -26,15 +36,24 @@ class _LoginScreenState extends State<LoginScreen> {
     _server.dispose();
     _username.dispose();
     _password.dispose();
+    _code.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final music = context.read<MusicProvider>();
-    if (_registering) {
-      await music.register(_server.text, _username.text, _password.text);
-    } else {
-      await music.login(_server.text, _username.text, _password.text);
+    switch (_mode) {
+      case _Mode.register:
+        await music.register(_server.text, _username.text, _password.text);
+      case _Mode.recover:
+        await music.recover(
+          _server.text,
+          _username.text,
+          _code.text,
+          _password.text,
+        );
+      case _Mode.login:
+        await music.login(_server.text, _username.text, _password.text);
     }
   }
 
@@ -110,14 +129,43 @@ class _LoginScreenState extends State<LoginScreen> {
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(labelText: 'Имя'),
                       ),
+                      if (_mode == _Mode.recover) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          'Введите один из кодов восстановления, которые вы сохранили '
+                          'при регистрации или в разделе «Аккаунт». Код сработает один раз, '
+                          'а остальные устройства выйдут из аккаунта.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _code,
+                          autocorrect: false,
+                          textCapitalization: TextCapitalization.characters,
+                          autofillHints: const [AutofillHints.oneTimeCode],
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Код восстановления',
+                            hintText: 'XXXX-XXXX-XXXX-XXXX',
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: _password,
                         obscureText: true,
-                        autofillHints: const [AutofillHints.password],
+                        autofillHints: [
+                          _mode == _Mode.login
+                              ? AutofillHints.password
+                              : AutofillHints.newPassword,
+                        ],
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) => _submit(),
-                        decoration: const InputDecoration(labelText: 'Пароль'),
+                        decoration: InputDecoration(
+                          labelText: _mode == _Mode.recover
+                              ? 'Новый пароль'
+                              : 'Пароль',
+                        ),
                       ),
                       if (music.loginError != null) ...[
                         const SizedBox(height: 12),
@@ -141,21 +189,33 @@ class _LoginScreenState extends State<LoginScreen> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : Text(
-                                  _registering ? 'Создать аккаунт' : 'Войти',
-                                ),
+                              : Text(switch (_mode) {
+                                  _Mode.register => 'Создать аккаунт',
+                                  _Mode.recover => 'Сменить пароль и войти',
+                                  _Mode.login => 'Войти',
+                                }),
                         ),
                       ),
                       const SizedBox(height: 8),
+                      if (_mode == _Mode.login)
+                        TextButton(
+                          onPressed: music.loginLoading
+                              ? null
+                              : () => _switchTo(_Mode.recover),
+                          child: const Text('Забыли пароль?'),
+                        ),
                       TextButton(
                         onPressed: music.loginLoading
                             ? null
-                            : () =>
-                                  setState(() => _registering = !_registering),
+                            : () => _switchTo(
+                                _mode == _Mode.login
+                                    ? _Mode.register
+                                    : _Mode.login,
+                              ),
                         child: Text(
-                          _registering
-                              ? 'У меня уже есть аккаунт'
-                              : 'Создать новый аккаунт',
+                          _mode == _Mode.login
+                              ? 'Создать новый аккаунт'
+                              : 'У меня уже есть аккаунт',
                         ),
                       ),
                     ],
