@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/music_provider.dart';
 import '../providers/audio_provider.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/recovery_codes.dart';
 import 'tabs/home_feed_tab.dart';
 import 'tabs/my_music_tab.dart';
 import 'tabs/search_tab.dart';
@@ -33,6 +34,8 @@ class _HomeScreenState extends State<HomeScreen> {
       music.loadMyTracks(refresh: true);
       music.loadPlaylists();
       music.loadDiscovery(refresh: true);
+      final prompt = music.takeRecoveryPrompt();
+      if (prompt != null) showRecoveryPrompt(context, music.api, prompt);
     });
   }
 

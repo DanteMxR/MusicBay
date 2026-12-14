@@ -142,24 +142,61 @@ class MusicProvider extends ChangeNotifier {
     }
   }
 
+  RecoveryPrompt? _recoveryPrompt;
+
+  /// What to say about recovery codes once the app is open after login. Taken once.
+  RecoveryPrompt? takeRecoveryPrompt() {
+    final prompt = _recoveryPrompt;
+    _recoveryPrompt = null;
+    return prompt;
+  }
+
   Future<bool> login(String server, String username, String password) =>
-      _enter(() => _api.login(server, username, password));
+      _enter(() => _api.login(server, username, password), password);
 
   Future<bool> register(String server, String username, String password) =>
-      _enter(() => _api.register(server, username, password));
+      _enter(() => _api.register(server, username, password), password);
 
-  Future<bool> _enter(Future<void> Function() enter) async {
+  /// Sets a new password with a recovery code and logs in.
+  Future<bool> recover(
+    String server,
+    String username,
+    String code,
+    String newPassword,
+  ) => _enter(
+    () => _api.recover(server, username, code, newPassword),
+    newPassword,
+    recovered: true,
+  );
+
+  /// Logs in, then remembers what to show about recovery codes: the ones of a new
+  /// account, once, or an offer of a set to an account that has none, with the password
+  /// that was just typed.
+  Future<bool> _enter(
+    Future<EnterResult> Function() enter,
+    String password, {
+    bool recovered = false,
+  }) async {
     _loginLoading = true;
     _loginError = null;
     notifyListeners();
 
+    final EnterResult result;
     try {
-      await enter();
+      result = await enter();
     } on ApiException catch (e) {
       _loginError = e.message;
       _loginLoading = false;
       notifyListeners();
       return false;
+    }
+    final codes = result.recoveryCodes;
+    if (codes != null) {
+      _recoveryPrompt = RecoveryPrompt.show(codes);
+    } else if (result.recoveryCodesLeft == 0) {
+      _recoveryPrompt = RecoveryPrompt.suggest(password, recovered: recovered);
+    } else if (recovered) {
+      _recoveryPrompt = const RecoveryPrompt.recovered();
     }
 
     _loginLoading = false;
@@ -944,4 +981,28 @@ class _ArtistAlbumsCacheEntry {
   final DateTime cachedAt;
 
   const _ArtistAlbumsCacheEntry(this.albums, this.cachedAt);
+}
+
+/// What the app says about recovery codes right after login.
+class RecoveryPrompt {
+  /// The codes of a new account, to show once.
+  final List<String>? codes;
+
+  /// Set when the account has no codes: the password to get them with.
+  final String? password;
+
+  /// The password was just reset with a code.
+  final bool recovered;
+
+  const RecoveryPrompt.show(List<String> this.codes)
+    : password = null,
+      recovered = false;
+
+  const RecoveryPrompt.suggest(String this.password, {this.recovered = false})
+    : codes = null;
+
+  const RecoveryPrompt.recovered()
+    : codes = null,
+      password = null,
+      recovered = true;
 }

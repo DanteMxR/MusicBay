@@ -5,6 +5,7 @@ import '../models/track.dart';
 import '../providers/music_provider.dart';
 import '../services/api_service.dart';
 import '../widgets/track_dialogs.dart';
+import '../widgets/recovery_codes.dart';
 
 /// The account on the server: its limits, its devices and the quality of sound.
 class AccountScreen extends StatefulWidget {
@@ -37,7 +38,7 @@ class _AccountScreenState extends State<AccountScreen> {
       api.getDevices(),
     ]);
     return _AccountData(
-      results[0] as String,
+      results[0] as Me,
       results[1] as Quota,
       results[2] as List<Device>,
     );
@@ -87,6 +88,13 @@ class _AccountScreenState extends State<AccountScreen> {
     if (mounted) setState(() => _data = _load());
   }
 
+  Future<void> _renewRecoveryCodes() async {
+    final api = context.read<MusicProvider>().api;
+    if (await renewRecoveryCodes(context, api) && mounted) {
+      setState(() => _data = _load());
+    }
+  }
+
   Future<void> _logout() async {
     final confirmed = await askConfirmation(
       context,
@@ -116,7 +124,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 const LinearProgressIndicator(),
               ListTile(
                 leading: const Icon(Icons.person_outline),
-                title: Text(data?.username ?? 'Аккаунт'),
+                title: Text(data?.me.username ?? 'Аккаунт'),
                 subtitle: Text(serverUrl),
               ),
               if (snapshot.hasError)
@@ -146,6 +154,21 @@ class _AccountScreenState extends State<AccountScreen> {
                   ),
                 ),
               ],
+              if (data?.me.recoveryCodesLeft case final left?)
+                ListTile(
+                  leading: Icon(
+                    left == 0
+                        ? Icons.warning_amber_rounded
+                        : Icons.key_outlined,
+                  ),
+                  title: const Text('Коды восстановления'),
+                  subtitle: Text(
+                    left == 0
+                        ? 'Нет кодов: без них не войти, если забудете пароль. Нажмите, чтобы получить'
+                        : 'Осталось $left. Нажмите, чтобы получить новые',
+                  ),
+                  onTap: _renewRecoveryCodes,
+                ),
               ListTile(
                 leading: const Icon(Icons.high_quality_outlined),
                 title: const Text('Качество звука'),
@@ -191,9 +214,9 @@ class _AccountScreenState extends State<AccountScreen> {
 }
 
 class _AccountData {
-  final String username;
+  final Me me;
   final Quota quota;
   final List<Device> devices;
 
-  const _AccountData(this.username, this.quota, this.devices);
+  const _AccountData(this.me, this.quota, this.devices);
 }

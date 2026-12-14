@@ -38,6 +38,8 @@ Future<Track> waitUntilReady(ApiService api, String id) async {
 }
 
 void main() {
+  recoveryTests();
+
   final skip = server.isEmpty || audio.isEmpty
       ? 'needs TEST_SERVER and TEST_AUDIO'
       : null;
@@ -91,7 +93,7 @@ void main() {
 
       await api.reportPlay(track.id);
 
-      expect(await api.getMe(), name);
+      expect((await api.getMe()).username, name);
       final quota = await api.getQuota();
       expect(quota.usedBytes, greaterThanOrEqualTo(0));
       expect(quota.quotaBytes, greaterThan(0));
@@ -195,4 +197,65 @@ void main() {
     skip: skip,
     timeout: const Timeout(Duration(minutes: 5)),
   );
+}
+
+void recoveryTests() {
+  test('recovery codes', () async {
+    final store = MemoryStore();
+    final api = ApiService(store);
+    final name = 'rec${DateTime.now().millisecondsSinceEpoch}';
+    const password = 'long-enough-password';
+    const newPassword = 'another-long-password';
+
+    final registered = await api.register(server, name, password);
+    final codes = registered.recoveryCodes!;
+    expect(codes, hasLength(10));
+    expect((await api.getMe()).recoveryCodesLeft, 10);
+    final oldRefresh = store.values['refresh_token']!;
+
+    await expectLater(
+      ApiService(MemoryStore()).recover(server, name, 'AAAA-AAAA', newPassword),
+      throwsA(
+        isA<ApiException>().having((e) => e.code, 'code', 'invalid_recovery'),
+      ),
+    );
+
+    final recovering = ApiService(MemoryStore());
+    final recovered = await recovering.recover(
+      server,
+      name,
+      codes.first.toLowerCase(),
+      newPassword,
+    );
+    expect(recovered.recoveryCodes, isNull);
+    expect(recovered.recoveryCodesLeft, 9);
+    await expectLater(
+      Dio().post(
+        '$server/api/auth/refresh',
+        data: {'refresh_token': oldRefresh},
+      ),
+      throwsA(isA<DioException>()),
+      reason: 'the other sessions end',
+    );
+    await expectLater(
+      ApiService(MemoryStore()).recover(server, name, codes.first, newPassword),
+      throwsA(isA<ApiException>()),
+      reason: 'a code works once',
+    );
+
+    await expectLater(
+      recovering.regenerateRecoveryCodes(password),
+      throwsA(
+        isA<ApiException>().having((e) => e.code, 'code', 'wrong_password'),
+      ),
+    );
+    final renewed = await recovering.regenerateRecoveryCodes(newPassword);
+    expect(renewed, hasLength(10));
+    expect((await recovering.getMe()).recoveryCodesLeft, 10);
+    final loggedIn = await ApiService(
+      MemoryStore(),
+    ).login(server, name, newPassword);
+    expect(loggedIn.recoveryCodes, isNull);
+    expect(loggedIn.recoveryCodesLeft, 10);
+  }, skip: server.isEmpty ? 'needs TEST_SERVER' : null);
 }
